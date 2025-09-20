@@ -1,0 +1,9 @@
+projection;
+strict ( 2 );
+
+define behavior for ZMAKS_C_CONTACT_U alias UNMGD_Contact
+{
+  use create;
+  use update;
+  use delete;
+}

@@ -1,0 +1,207 @@
+CLASS zmaks_cl_aux_contact_u DEFINITION
+  PUBLIC FINAL CREATE PUBLIC INHERITING FROM cl_abap_behv.
+
+  PUBLIC SECTION.
+
+    TYPES: BEGIN OF ls_contact_key,
+             contact_id TYPE zmaks_contact_m-contact_id,
+           END OF ls_contact_key.
+    TYPES: BEGIN OF ls_contact_mapping,
+             preliminary TYPE ls_contact_key,
+             final       TYPE ls_contact_key,
+           END OF ls_contact_mapping.
+    TYPES: gtt_contact_mapping TYPE STANDARD TABLE OF ls_contact_mapping WITH DEFAULT KEY.
+
+    TYPES: BEGIN OF lty_contact_intx,
+             contact_id  TYPE zmaks_contact_m-contact_id,
+             action_code TYPE c LENGTH 1,
+             _intx       TYPE zmaks_contact_intx,
+           END OF lty_contact_intx.
+
+    TYPES: gty_contact_u    TYPE zmaks_contact_m,
+           gtt_contact_u    TYPE TABLE OF zmaks_contact_m,
+           gtt_contact_intx TYPE TABLE OF lty_contact_intx,
+           gtt_contact_keys TYPE TABLE OF ls_contact_key,
+           gtt_messages     TYPE TABLE OF symsg.
+
+    TYPES: gtt_failed_contact   TYPE TABLE FOR FAILED EARLY zmaks_i_contact_u\\unmgd_contact,
+           gtt_reported_contact TYPE TABLE FOR REPORTED EARLY zmaks_i_contact_u\\UNMGD_Contact.
+
+    CONSTANTS: BEGIN OF gs_constants,
+                 BEGIN OF numbering_mode,
+                   early TYPE c VALUE 'E',
+                   late  TYPE c VALUE 'L',
+                 END OF numbering_mode,
+                 BEGIN OF operation_action,
+                   create TYPE c VALUE 'C',
+                   update TYPE c VALUE 'U',
+                   delete TYPE c VALUE 'D',
+                 END OF operation_action,
+                 message_id TYPE symsg-msgid VALUE 'ZMS_CONTACT_MESSAGES',
+               END OF gs_constants.
+
+    CLASS-METHODS: get_instance
+      RETURNING VALUE(ro_instance) TYPE REF TO zmaks_cl_aux_contact_u.
+
+    METHODS: create_contact
+      IMPORTING is_contact        TYPE gty_contact_u
+                iv_numbering_mode TYPE c DEFAULT gs_constants-numbering_mode-late
+      EXPORTING es_contact        TYPE gty_contact_u
+                et_messages       TYPE gtt_messages.
+
+    METHODS: update_contact
+      IMPORTING is_contact  TYPE gty_contact_u
+                is_contactx TYPE zmaks_contact_intx
+      EXPORTING es_contact  TYPE gty_contact_u
+                et_messages TYPE gtt_messages.
+
+    METHODS: delete_contact
+      IMPORTING it_del_keys TYPE gtt_contact_keys
+      EXPORTING et_messages TYPE gtt_messages.
+
+
+
+    METHODS: adjust_numbers_contact
+      RETURNING VALUE(rt_contact_mapping) TYPE gtt_contact_mapping.
+    METHODS: check_before_save_contact
+      EXPORTING et_messages TYPE gtt_messages.
+
+    METHODS:
+      finalize_contact,
+      save_contact,
+      initialize_contact.
+
+    METHODS: process_messages
+      IMPORTING iv_cid        TYPE abp_behv_cid OPTIONAL
+                iv_contact_id TYPE zmaks_contact_m-contact_id OPTIONAL
+                it_messages   TYPE gtt_messages
+      EXPORTING ev_has_error  TYPE abap_boolean
+      CHANGING  ct_failed     TYPE gtt_failed_contact
+                ct_reported   TYPE gtt_reported_contact.
+
+
+  PROTECTED SECTION.
+  PRIVATE SECTION.
+    CLASS-DATA: go_instance TYPE REF TO zmaks_cl_aux_contact_u.
+
+ENDCLASS.
+
+CLASS zmaks_cl_aux_contact_u IMPLEMENTATION.
+
+  METHOD get_instance.
+    go_instance = COND #(
+        WHEN go_instance IS BOUND
+        THEN go_instance ELSE NEW #( ) ).
+    ro_instance = go_instance.
+  ENDMETHOD.
+
+  METHOD create_contact.
+    lcl_buffer_contact=>get_instance( )->prepare_transactional_buffer(
+      EXPORTING
+        it_contact        = VALUE #( ( CORRESPONDING #( is_contact ) ) )
+        it_contactx       = VALUE #( (
+                                contact_id  = is_contact-contact_id
+                                action_code = gs_constants-operation_action-create
+                            ) )
+      IMPORTING
+        et_contact        = DATA(lt_contact)
+        et_messages       = et_messages ).
+    IF et_messages IS INITIAL.
+      es_contact = VALUE #( lt_contact[ 1 ] OPTIONAL ).
+      lcl_buffer_contact=>get_instance( )->copy_b2a_contact( ).
+    ENDIF.
+
+  ENDMETHOD.
+
+  METHOD update_contact.
+
+    lcl_buffer_contact=>get_instance( )->prepare_transactional_buffer(
+      EXPORTING
+        it_contact        = VALUE #( ( CORRESPONDING #( is_contact ) ) )
+        it_contactx       = VALUE #( (
+                                contact_id  = is_contact-contact_id
+                                action_code = gs_constants-operation_action-update
+                                _intx       = CORRESPONDING #( is_contactx )
+                            ) )
+      IMPORTING
+        et_contact        = DATA(lt_contact)
+        et_messages       = et_messages ).
+    IF et_messages IS INITIAL.
+      es_contact = VALUE #( lt_contact[ 1 ] OPTIONAL ).
+      lcl_buffer_contact=>get_instance( )->copy_b2a_contact( ).
+    ENDIF.
+
+  ENDMETHOD.
+
+  METHOD delete_contact.
+
+    LOOP AT it_del_keys INTO DATA(ls_del_keys).
+      lcl_buffer_contact=>get_instance( )->prepare_transactional_buffer(
+        EXPORTING
+          it_contact        = VALUE #( ( contact_id = ls_del_keys-contact_id ) )
+          it_contactx       = VALUE #( (
+                                contact_id  = ls_del_keys-contact_id
+                                action_code = gs_constants-operation_action-delete
+                            ) )
+        IMPORTING
+          et_contact        = DATA(lt_contact)
+          et_messages       = et_messages ).
+      IF et_messages IS INITIAL.
+        lcl_buffer_contact=>get_instance( )->copy_b2a_contact( ).
+      ENDIF.
+    ENDLOOP.
+
+  ENDMETHOD.
+
+  METHOD process_messages.
+
+    ev_has_error = abap_false.
+    LOOP AT it_messages INTO DATA(ls_messages).
+      IF ls_messages-msgty = 'E' OR ls_messages-msgty = 'A'.
+        APPEND VALUE #(
+            %cid = iv_cid
+            ContactId = iv_contact_id
+*                %fail-cause =
+        ) TO ct_failed.
+        ct_reported = VALUE #( BASE ct_reported
+            (
+                %cid = iv_cid
+                ContactId = iv_contact_id
+                %msg = new_message(
+                         id       = ls_messages-msgid
+                         number   = ls_messages-msgno
+                         severity = if_abap_behv_message=>severity-error
+                         v1       = ls_messages-msgv1
+                         v2       = ls_messages-msgv2
+                         v3       = ls_messages-msgv3
+                         v4       = ls_messages-msgv4 )
+            )
+        ).
+        ev_has_error = abap_true.
+      ENDIF.
+    ENDLOOP.
+
+  ENDMETHOD.
+
+  METHOD adjust_numbers_contact.
+    rt_contact_mapping = lcl_buffer_contact=>get_instance( )->adjust_numbers_contact( ).
+  ENDMETHOD.
+
+  METHOD initialize_contact.
+    lcl_buffer_contact=>get_instance( )->initialize_contact( ).
+  ENDMETHOD.
+
+  METHOD save_contact.
+    lcl_buffer_contact=>get_instance( )->save_contact( ).
+  ENDMETHOD.
+
+  METHOD finalize_contact.
+    lcl_buffer_contact=>get_instance( )->finalize_contact( ).
+  ENDMETHOD.
+
+  METHOD check_before_save_contact.
+    lcl_buffer_contact=>get_instance( )->check_before_save_contact(
+      IMPORTING et_messages = et_messages ).
+  ENDMETHOD.
+
+ENDCLASS.

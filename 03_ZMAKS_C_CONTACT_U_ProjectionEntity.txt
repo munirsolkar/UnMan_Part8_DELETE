@@ -1,0 +1,26 @@
+@AccessControl.authorizationCheck: #NOT_REQUIRED
+@EndUserText.label: 'Projection Entity - Contact Unmanaged'
+@Metadata.ignorePropagatedAnnotations: true
+@Metadata.allowExtensions: true
+define root view entity ZMAKS_C_CONTACT_U
+  provider contract transactional_query
+  as projection on ZMAKS_I_CONTACT_U
+{
+  key ContactId,
+      FirstName,
+      MiddleName,
+      LastName,
+      @ObjectModel.text.association: '_Gender'
+      Gender,
+      Dob,
+      Age,
+      Telephone,
+      Email,
+      Active,
+      CreatedBy,
+      CreatedAt,
+      LastChangedBy,
+      LastChangedAt,
+      /* Associations */
+      _Gender
+}

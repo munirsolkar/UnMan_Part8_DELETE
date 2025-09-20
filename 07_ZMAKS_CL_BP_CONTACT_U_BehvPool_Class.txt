@@ -1,0 +1,133 @@
+CLASS lhc_UNMGD_Contact DEFINITION INHERITING FROM cl_abap_behavior_handler.
+  PRIVATE SECTION.
+
+    METHODS get_global_authorizations FOR GLOBAL AUTHORIZATION
+      IMPORTING REQUEST requested_authorizations FOR UNMGD_Contact RESULT result.
+
+    METHODS create FOR MODIFY
+      IMPORTING entities FOR CREATE UNMGD_Contact.
+
+    METHODS update FOR MODIFY
+      IMPORTING entities FOR UPDATE UNMGD_Contact.
+
+    METHODS delete FOR MODIFY
+      IMPORTING keys FOR DELETE UNMGD_Contact.
+
+    METHODS read FOR READ
+      IMPORTING keys FOR READ UNMGD_Contact RESULT result.
+
+    METHODS lock FOR LOCK
+      IMPORTING keys FOR LOCK UNMGD_Contact.
+
+ENDCLASS.
+
+CLASS lhc_UNMGD_Contact IMPLEMENTATION.
+
+  METHOD get_global_authorizations.
+  ENDMETHOD.
+
+  METHOD create.
+
+    DATA: ls_contact_in  TYPE zmaks_cl_aux_contact_u=>gty_contact_u,
+          ls_contact_out TYPE zmaks_cl_aux_contact_u=>gty_contact_u,
+          lt_messages    TYPE zmaks_cl_aux_contact_u=>gtt_messages.
+
+    LOOP AT entities INTO DATA(ls_entities).
+      ls_contact_in = CORRESPONDING #(
+          ls_entities MAPPING FROM ENTITY USING CONTROL ).
+      zmaks_cl_aux_contact_u=>get_instance( )->create_contact(
+        EXPORTING
+          is_contact        = ls_contact_in
+        IMPORTING
+          es_contact        = ls_contact_out
+          et_messages       = lt_messages
+      ).
+
+      "process the error messages
+      zmaks_cl_aux_contact_u=>get_instance( )->process_messages(
+        EXPORTING
+          iv_cid       = ls_entities-%cid
+          it_messages  = lt_messages
+        IMPORTING
+          ev_has_error = DATA(lv_has_error)
+        CHANGING
+          ct_failed    = failed-unmgd_contact
+          ct_reported  = reported-unmgd_contact
+      ).
+
+      IF lv_has_error IS INITIAL.
+        "No error - Return back created data
+        mapped-unmgd_contact = VALUE #( BASE mapped-unmgd_contact
+            ( %cid = ls_entities-%cid
+              ContactId = ls_contact_out-contact_id
+            )
+        ).
+      ENDIF.
+
+    ENDLOOP.
+
+  ENDMETHOD.
+
+  METHOD update.
+
+    DATA: ls_contact_in   TYPE zmaks_cl_aux_contact_u=>gty_contact_u,
+          ls_contact_intx TYPE zmaks_contact_intx,
+          ls_contact_out  TYPE zmaks_cl_aux_contact_u=>gty_contact_u,
+          lt_message      TYPE zmaks_cl_aux_contact_u=>gtt_messages.
+
+    LOOP AT entities INTO DATA(ls_entities).
+      ls_contact_in   = CORRESPONDING #( ls_entities MAPPING FROM ENTITY ).
+      ls_contact_intx = CORRESPONDING #( ls_entities MAPPING FROM ENTITY USING CONTROL ).
+
+      zmaks_cl_aux_contact_u=>get_instance( )->update_contact(
+        EXPORTING is_contact    = ls_contact_in
+                  is_contactx   = ls_contact_intx
+        IMPORTING es_contact    = ls_contact_out
+                  et_messages   = lt_message ).
+
+      "Process If any Error or Not
+      zmaks_cl_aux_contact_u=>get_instance( )->process_messages(
+        EXPORTING
+          iv_cid        = ls_entities-%cid_ref
+          iv_contact_id = ls_contact_out-contact_id
+          it_messages   = lt_message
+        IMPORTING
+          ev_has_error  = DATA(lv_has_error)
+        CHANGING
+          ct_failed     = failed-unmgd_contact
+          ct_reported   = reported-unmgd_contact ).
+
+      IF lv_has_error = abap_false.
+        mapped-unmgd_contact = VALUE #( BASE mapped-unmgd_contact (
+            %cid = ls_entities-%cid_ref
+            ContactId = ls_contact_out-contact_id ) ).
+      ENDIF.
+    ENDLOOP.
+
+  ENDMETHOD.
+
+  METHOD delete.
+
+    DATA: lt_contact_keys TYPE zmaks_cl_aux_contact_u=>gtt_contact_keys,
+          lt_messages     TYPE zmaks_cl_aux_contact_u=>gtt_messages.
+
+    lt_contact_keys = VALUE #(
+        FOR lwa_keys IN keys WHERE ( ContactId IS NOT INITIAL )
+        ( contact_id = lwa_keys-ContactId ) ).
+    zmaks_cl_aux_contact_u=>get_instance( )->delete_contact(
+      EXPORTING it_del_keys = lt_contact_keys
+      IMPORTING et_messages = lt_messages ).
+    IF lt_messages IS INITIAL.
+      mapped-unmgd_contact = VALUE #( BASE mapped-unmgd_contact
+          FOR lwa_keys IN keys ( %pky = lwa_keys-%pky  ) ).
+    ENDIF.
+
+  ENDMETHOD.
+
+  METHOD read.
+  ENDMETHOD.
+
+  METHOD lock.
+  ENDMETHOD.
+
+ENDCLASS.

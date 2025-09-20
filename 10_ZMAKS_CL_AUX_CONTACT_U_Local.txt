@@ -1,0 +1,366 @@
+*"* use this source file for the definition and implementation of
+*"* local helper classes, interface definitions and type
+*"* declarations
+
+CLASS lcl_buffer_contact DEFINITION. " FINAL CREATE PRIVATE.
+
+  PUBLIC SECTION.
+    DATA: mt_b4c_contact TYPE zmaks_cl_aux_contact_u=>gtt_contact_u,
+          mt_b4u_contact TYPE zmaks_cl_aux_contact_u=>gtt_contact_u,
+          mt_b4d_contact TYPE zmaks_cl_aux_contact_u=>gtt_contact_u.
+
+    DATA: mt_a4c_contact TYPE zmaks_cl_aux_contact_u=>gtt_contact_u,
+          mt_a4u_contact TYPE zmaks_cl_aux_contact_u=>gtt_contact_u,
+          mt_a4d_contact TYPE zmaks_cl_aux_contact_u=>gtt_contact_u.
+
+    CLASS-METHODS: get_instance
+      RETURNING VALUE(ro_instance) TYPE REF TO lcl_buffer_contact.
+
+    METHODS: prepare_transactional_buffer
+      IMPORTING it_contact        TYPE zmaks_cl_aux_contact_u=>gtt_contact_u
+                it_contactx       TYPE zmaks_cl_aux_contact_u=>gtt_contact_intx
+                iv_delete_check   TYPE abap_boolean OPTIONAL
+                iv_numbering_mode TYPE c DEFAULT zmaks_cl_aux_contact_u=>gs_constants-numbering_mode-late
+      EXPORTING et_contact        TYPE zmaks_cl_aux_contact_u=>gtt_contact_u
+                et_messages       TYPE zmaks_cl_aux_contact_u=>gtt_messages.
+
+    METHODS: copy_b2a_contact.
+
+    METHODS: adjust_numbers_contact
+      RETURNING VALUE(rt_contact_mapping) TYPE zmaks_cl_aux_contact_u=>gtt_contact_mapping.
+    METHODS: check_before_save_contact
+      EXPORTING et_messages TYPE zmaks_cl_aux_contact_u=>gtt_messages.
+    METHODS:
+      finalize_contact,
+      save_contact,
+      initialize_contact.
+
+
+
+  PRIVATE SECTION.
+    CLASS-DATA: go_instance TYPE REF TO lcl_buffer_contact.
+
+    METHODS: _create_contact
+      IMPORTING it_contact        TYPE zmaks_cl_aux_contact_u=>gtt_contact_u
+                iv_numbering_mode TYPE c DEFAULT zmaks_cl_aux_contact_u=>gs_constants-numbering_mode-late
+      EXPORTING et_contact        TYPE zmaks_cl_aux_contact_u=>gtt_contact_u
+                et_messages       TYPE zmaks_cl_aux_contact_u=>gtt_messages.
+
+    METHODS: _update_contact
+      IMPORTING it_contact        TYPE zmaks_cl_aux_contact_u=>gtt_contact_u
+                it_contactx       TYPE zmaks_cl_aux_contact_u=>gtt_contact_intx
+                iv_numbering_mode TYPE c DEFAULT zmaks_cl_aux_contact_u=>gs_constants-numbering_mode-late
+      EXPORTING et_contact        TYPE zmaks_cl_aux_contact_u=>gtt_contact_u
+                et_messages       TYPE zmaks_cl_aux_contact_u=>gtt_messages.
+
+    METHODS: _delete_contact
+      IMPORTING it_contact  TYPE zmaks_cl_aux_contact_u=>gtt_contact_u
+      EXPORTING et_messages TYPE zmaks_cl_aux_contact_u=>gtt_messages.
+
+    METHODS: _calculate_age
+      IMPORTING iv_dob TYPE zmaks_contact_m-dob
+      CHANGING  cv_age TYPE zmaks_contact_m-age.
+
+ENDCLASS.
+
+
+CLASS lcl_buffer_contact IMPLEMENTATION.
+
+  METHOD get_instance.
+    go_instance = COND #(
+        WHEN go_instance IS BOUND
+        THEN go_instance ELSE NEW #( ) ).
+    ro_instance = go_instance.
+  ENDMETHOD.
+
+  METHOD prepare_transactional_buffer.
+
+    DATA: lt_b4c  TYPE zmaks_cl_aux_contact_u=>gtt_contact_u,
+          lt_b4u  TYPE zmaks_cl_aux_contact_u=>gtt_contact_u,
+          lt_b4ux TYPE zmaks_cl_aux_contact_u=>gtt_contact_intx,
+          lt_b4d  TYPE zmaks_cl_aux_contact_u=>gtt_contact_u.
+
+    CLEAR: et_contact, et_messages.
+    CHECK it_contact IS NOT INITIAL.
+
+    LOOP AT it_contact INTO DATA(ls_contact).
+      DATA(ls_contactx) = VALUE #( it_contactx[
+          contact_id = ls_contact-contact_id ] OPTIONAL ).
+      IF ls_contactx IS INITIAL.
+        et_messages = VALUE #( BASE et_messages
+            ( msgid = zmaks_cl_aux_contact_u=>gs_constants-message_id
+              msgno = '001'
+              msgty = if_abap_behv_message=>severity-error
+              msgv1 = ls_contact-contact_id ) ).
+        RETURN.
+      ENDIF.
+      CASE ls_contactx-action_code.
+        WHEN zmaks_cl_aux_contact_u=>gs_constants-operation_action-create.
+          APPEND ls_contact TO lt_b4c.
+        WHEN zmaks_cl_aux_contact_u=>gs_constants-operation_action-update.
+          APPEND ls_contact TO lt_b4u.
+          APPEND ls_contactx TO lt_b4ux.
+        WHEN zmaks_cl_aux_contact_u=>gs_constants-operation_action-delete.
+          APPEND ls_contact TO lt_b4d.
+      ENDCASE.
+
+    ENDLOOP.
+
+    _create_contact(
+      EXPORTING
+        it_contact        = lt_b4c
+      IMPORTING
+        et_contact        = et_contact
+        et_messages       = et_messages ).
+
+    _update_contact(
+      EXPORTING
+        it_contact        = lt_b4u
+        it_contactx       = lt_b4ux
+      IMPORTING
+        et_contact        = DATA(lt_contact)
+        et_messages       = DATA(lt_messages) ).
+    et_contact  = VALUE #( BASE et_contact  ( LINES OF lt_contact  ) ).
+    et_messages = VALUE #( BASE et_messages ( LINES OF lt_messages  ) ).
+
+    _delete_contact(
+      EXPORTING it_contact  = lt_b4d
+      IMPORTING et_messages = lt_messages ).
+    et_messages = VALUE #( BASE et_messages ( LINES OF lt_messages  ) ).
+
+
+  ENDMETHOD.
+
+  METHOD _create_contact.
+
+    CLEAR: et_contact, et_messages.
+    CHECK it_contact IS NOT INITIAL.
+
+    "Validations to be done here
+
+    "Get Numbering generated in case of late numbering
+    LOOP AT it_contact INTO DATA(ls_contact).
+      IF iv_numbering_mode = zmaks_cl_aux_contact_u=>gs_constants-numbering_mode-late.
+        ls_contact-created_by = 'LATE'.
+      ELSE.
+        TRY.
+            ls_contact-contact_id = cl_system_uuid=>create_uuid_x16_static( ).
+          CATCH cx_uuid_error.
+        ENDTRY.
+        ls_contact-created_by = cl_abap_context_info=>get_user_technical_name( ).
+      ENDIF.
+      GET TIME STAMP FIELD ls_contact-created_at.
+      ls_contact-last_changed_at =  ls_contact-created_at.
+      ls_contact-last_changed_by =  ls_contact-created_by.
+
+      APPEND ls_contact TO mt_b4c_contact.
+    ENDLOOP.
+
+    et_contact = mt_b4c_contact.
+  ENDMETHOD.
+
+  METHOD _update_contact.
+
+    CLEAR: et_contact, et_messages.
+    CHECK it_contact IS NOT INITIAL.
+
+    SELECT * FROM zmaks_contact_m
+        FOR ALL ENTRIES IN @it_contact
+        WHERE contact_id = @it_contact-contact_id
+        INTO TABLE @DATA(lt_exist).
+
+
+    LOOP AT it_contact INTO DATA(ls_update_contact).
+
+      ASSIGN lt_exist[ contact_id = ls_update_contact-contact_id ] TO FIELD-SYMBOL(<lfs_exist>).
+      CHECK <lfs_exist> IS ASSIGNED.
+      INSERT <lfs_exist> INTO TABLE mt_b4u_contact ASSIGNING FIELD-SYMBOL(<lfs_b4u_contact>).
+      CHECK <lfs_b4u_contact> IS ASSIGNED.
+      "Get Control Structure for values to be updated
+      DATA(ls_contactx) = VALUE #( it_contactx[
+          contact_id  = ls_update_contact-contact_id
+          action_code = zms_cl_aux_contact_um=>gs_constants-operation_action-update ] OPTIONAL ).
+      CHECK ls_contactx IS NOT INITIAL.
+
+      "Update the Modified fields and save to buffer
+      DATA(lv_field_number) = 2.
+      DO.
+        ASSIGN COMPONENT lv_field_number OF STRUCTURE ls_contactx-_intx TO FIELD-SYMBOL(<lv_changed_flag>).
+        IF sy-subrc IS NOT INITIAL.
+          EXIT.
+        ENDIF.
+        IF <lv_changed_flag> = abap_true.
+          ASSIGN COMPONENT lv_field_number OF STRUCTURE ls_update_contact TO FIELD-SYMBOL(<lv_field_new>).
+          CHECK sy-subrc IS INITIAL.
+          ASSIGN COMPONENT lv_field_number OF STRUCTURE <lfs_b4u_contact> TO FIELD-SYMBOL(<lv_field_old>).
+          CHECK sy-subrc IS INITIAL.
+          <lv_field_old> = <lv_field_new>.
+        ENDIF.
+        lv_field_number +=  1.
+      ENDDO.
+
+      "Other Determinations
+      <lfs_b4u_contact>-last_changed_by = cl_abap_context_info=>get_user_technical_name( ).
+      GET TIME STAMP FIELD <lfs_b4u_contact>-last_changed_at.
+      UNASSIGN: <lfs_exist>, <lfs_b4u_contact>.
+      CLEAR: ls_contactx.
+
+    ENDLOOP.
+
+    et_contact = mt_b4u_contact.
+
+  ENDMETHOD.
+
+  METHOD _delete_contact.
+
+    CLEAR: et_messages.
+    CHECK it_contact IS NOT INITIAL.
+
+    mt_b4d_contact = VALUE #( base mt_b4d_contact ( LINES OF it_contact ) ).
+
+  ENDMETHOD.
+
+
+  METHOD copy_b2a_contact.
+    mt_a4c_contact = VALUE #( BASE mt_a4c_contact  FOR lwa_b4c IN mt_b4c_contact ( lwa_b4c ) ).
+    mt_a4u_contact = VALUE #( BASE mt_a4u_contact  FOR lwa_b4u IN mt_b4u_contact ( lwa_b4u ) ).
+    mt_a4d_contact = VALUE #( BASE mt_a4d_contact  FOR lwa_b4d IN mt_b4d_contact ( lwa_b4d ) ).
+    CLEAR: mt_b4c_contact, mt_b4u_contact, mt_b4d_contact.
+  ENDMETHOD.
+
+  METHOD adjust_numbers_contact.
+
+    DATA: lt_a4c_contact TYPE zmaks_cl_aux_contact_u=>gtt_contact_u.
+
+    "Buffer must be empty
+    CHECK mt_b4c_contact IS INITIAL.
+    CHECK mt_b4u_contact IS INITIAL.
+    CHECK mt_b4d_contact IS INITIAL.
+
+    "At least one contact must be requested for create
+    CHECK mt_a4c_contact IS NOT INITIAL.
+
+    LOOP AT mt_a4c_contact INTO DATA(ls_a4c_contact).
+      IF ls_a4c_contact-created_by+0(4) = 'LATE'.
+        TRY.
+            DATA(lv_contact_id) = cl_system_uuid=>create_uuid_x16_static( ).
+          CATCH cx_uuid_error.
+            CONTINUE.
+        ENDTRY.
+        ls_a4c_contact-created_by = cl_abap_context_info=>get_user_technical_name( ).
+        ls_a4c_contact-last_changed_by = ls_a4c_contact-created_by.
+      ELSE.
+        lv_contact_id = ls_a4c_contact-contact_id.
+      ENDIF.
+      APPEND VALUE #(
+        preliminary-contact_id  = ls_a4c_contact-contact_id
+        final-contact_id        = lv_contact_id
+      ) TO rt_contact_mapping.
+      ls_a4c_contact-contact_id = lv_contact_id.
+      APPEND ls_a4c_contact TO lt_a4c_contact.
+    ENDLOOP.
+
+    mt_a4c_contact = lt_a4c_contact.
+
+  ENDMETHOD.
+
+  METHOD initialize_contact.
+    CLEAR: mt_a4c_contact, mt_a4u_contact, mt_a4d_contact.
+  ENDMETHOD.
+
+  METHOD save_contact.
+
+    CHECK mt_b4c_contact IS INITIAL.
+    CHECK mt_b4u_contact IS INITIAL.
+    CHECK mt_b4d_contact IS INITIAL.
+
+    IF mt_a4c_contact IS NOT INITIAL.
+      INSERT zmaks_contact_m FROM TABLE @mt_a4c_contact.
+    ENDIF.
+
+    IF mt_a4u_contact IS NOT INITIAL.
+      UPDATE zmaks_contact_m FROM TABLE @mt_a4u_contact.
+    ENDIF.
+
+    IF mt_a4d_contact IS NOT INITIAL.
+      DELETE zmaks_contact_m FROM TABLE @mt_a4d_contact.
+    ENDIF.
+
+
+  ENDMETHOD.
+
+  METHOD finalize_contact.
+
+    LOOP AT mt_a4c_contact ASSIGNING FIELD-SYMBOL(<lfs_a4c_contact>).
+      _calculate_age(
+        EXPORTING iv_dob = <lfs_a4c_contact>-dob
+        CHANGING  cv_age = <lfs_a4c_contact>-age ).
+    ENDLOOP.
+
+    LOOP AT mt_a4u_contact ASSIGNING FIELD-SYMBOL(<lfs_a4u_contact>).
+      _calculate_age(
+        EXPORTING iv_dob = <lfs_a4u_contact>-dob
+        CHANGING  cv_age = <lfs_a4u_contact>-age ).
+    ENDLOOP.
+
+  ENDMETHOD.
+
+  METHOD _calculate_age.
+
+    DATA(lv_today) = cl_abap_context_info=>get_system_date( ).
+    DATA(lv_age) = COND #(
+        WHEN iv_dob IS INITIAL THEN 0
+        ELSE lv_today(4) - iv_dob(4)
+    ).
+    IF lv_today+4(4) < iv_dob+4(4).
+      lv_age -= 1.
+    ENDIF.
+
+    cv_age = lv_age.
+
+  ENDMETHOD.
+
+  METHOD check_before_save_contact.
+
+    DATA: lt_contact TYPE zms_cl_aux_contact_um=>gtt_contact_u,
+          lv_str_tel TYPE c LENGTH 10.
+
+    " Get the Entries either from create or from update
+    lt_contact = VALUE #( BASE lt_contact ( LINES OF mt_a4c_contact ) ).
+    lt_contact = VALUE #( BASE lt_contact ( LINES OF mt_a4u_contact ) ).
+    CLEAR: et_messages.
+
+    LOOP AT lt_contact REFERENCE INTO DATA(lo_contact).
+      "Validate FirstName
+      IF lo_contact->first_name IS INITIAL.
+        et_messages = VALUE #( BASE et_messages
+           ( msgid = zms_cl_aux_contact_um=>gs_constants-message_id
+             msgv1 = 'FirstName'
+             msgv2 = lo_contact->contact_id
+             msgv3 = 'Firstname is Mandatory' ) ).
+      ENDIF.
+      "Validate LastName
+      IF lo_contact->last_name IS INITIAL.
+        et_messages = VALUE #( BASE et_messages
+           ( msgid = zms_cl_aux_contact_um=>gs_constants-message_id
+             msgv1 = 'LastName'
+             msgv2 = lo_contact->contact_id
+             msgv3 = 'Lastname is Mandatory' ) ).
+      ENDIF.
+      "Validate Telephone
+      IF lo_contact->Telephone IS NOT INITIAL.
+        lv_str_tel = |{ lo_contact->Telephone ALPHA = OUT }| .
+        DATA(lv_len) = strlen( lv_str_tel ).
+        IF lv_len <> 10.
+          et_messages = VALUE #( BASE et_messages
+             ( msgid = zms_cl_aux_contact_um=>gs_constants-message_id
+               msgv1 = 'Telephone'
+               msgv2 = lo_contact->contact_id
+               msgv3 = 'Telephone number must be 10 digits' ) ).
+        ENDIF.
+      ENDIF.
+    ENDLOOP.
+
+  ENDMETHOD.
+
+ENDCLASS.

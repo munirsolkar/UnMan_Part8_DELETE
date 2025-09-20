@@ -1,0 +1,83 @@
+CLASS lsc_ZMAKS_I_CONTACT_U DEFINITION INHERITING FROM cl_abap_behavior_saver.
+  PROTECTED SECTION.
+
+    METHODS finalize REDEFINITION.
+
+    METHODS check_before_save REDEFINITION.
+
+    METHODS adjust_numbers REDEFINITION.
+
+    METHODS save REDEFINITION.
+
+    METHODS cleanup REDEFINITION.
+
+    METHODS cleanup_finalize REDEFINITION.
+
+ENDCLASS.
+
+CLASS lsc_ZMAKS_I_CONTACT_U IMPLEMENTATION.
+
+  METHOD finalize.
+    zmaks_cl_aux_contact_u=>get_instance( )->finalize_contact( ).
+  ENDMETHOD.
+
+  METHOD check_before_save.
+
+    DATA: ls_reported LIKE LINE OF reported-unmgd_contact.
+
+    "Perform Validations
+    zmaks_cl_aux_contact_u=>get_instance( )->check_before_save_contact(
+      IMPORTING et_messages = data(lt_messages) ).
+
+    "Send Errors to Front End
+    reported-unmgd_contact = VALUE #( ( %state_area = 'ST_ERROR' ) ).
+    LOOP AT lt_messages INTO DATA(ls_messages).
+      failed-unmgd_contact = VALUE #( BASE failed-unmgd_contact
+          ( ContactId = ls_messages-msgv2 ) ).
+
+      CLEAR: ls_reported.
+      ls_reported-%state_area = 'ST_ERROR'.
+      CASE ls_messages-msgv1.
+        WHEN 'FirstName'.
+          ls_reported-%element-firstname = if_abap_behv=>mk-on.
+        WHEN 'LastName'.
+          ls_reported-%element-lastname  = if_abap_behv=>mk-on.
+        WHEN 'Telephone'.
+          ls_reported-%element-telephone = if_abap_behv=>mk-on.
+      ENDCASE.
+      ls_reported-ContactId   = ls_messages-msgv2.
+      ls_reported-%msg = new_message_with_text(
+                       severity = if_abap_behv_message=>severity-error
+                       text     = ls_messages-msgv3 ).
+      reported-unmgd_contact = VALUE #(
+        BASE reported-unmgd_contact ( ls_reported ) ).
+    ENDLOOP.
+
+  ENDMETHOD.
+
+  METHOD adjust_numbers.
+
+    "Late Numbering Adjustment for Contact
+    zmaks_cl_aux_contact_u=>get_instance( )->adjust_numbers_contact(
+      RECEIVING
+        rt_contact_mapping = data(lt_contact_mpping) ).
+    mapped-unmgd_contact = VALUE #(
+        for lwa_contact_mapping in lt_contact_mpping
+        ( %tmp      = VALUE #( ContactId = lwa_contact_mapping-preliminary-contact_id )
+          ContactId = lwa_contact_mapping-final-contact_id
+        ) ).
+
+  ENDMETHOD.
+
+  METHOD save.
+    zmaks_cl_aux_contact_u=>get_instance( )->save_contact( ).
+  ENDMETHOD.
+
+  METHOD cleanup.
+    zmaks_cl_aux_contact_u=>get_instance( )->initialize_contact( ).
+  ENDMETHOD.
+
+  METHOD cleanup_finalize.
+  ENDMETHOD.
+
+ENDCLASS.
